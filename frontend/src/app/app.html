@@ -1,8 +1,9 @@
 <app-ecommerce-header />
-<app-category-navbar />
 
 <div class="app-content">
   <main [@routeFade]="prepareRoute(outlet)">
     <router-outlet #outlet="outlet" />
   </main>
 </div>
+
+<app-footer />

@@ -1,25 +1,47 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { NgIf, NgFor, CurrencyPipe } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { map, switchMap } from 'rxjs';
+import { map, catchError, of } from 'rxjs';
 
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTabsModule } from '@angular/material/tabs';
 
-import { ProductApi } from '../../core/api/product.api';
+import { ProductApi, type ProductResponse } from '../../core/api/product.api';
 import { CartService } from '../../core/cart/cart.service';
 import { InventoryApi } from '../../core/api/inventory.api';
+import { FALLBACK_PRODUCTS } from './fallback-products.data';
 
 @Component({
   standalone: true,
   selector: 'app-product-details-page',
   imports: [NgIf, NgFor, RouterLink, CurrencyPipe, MatIconModule, MatButtonModule, MatProgressSpinnerModule, MatTabsModule],
   template: `
-    <div class="center" *ngIf="product() === undefined">
+    <div class="center" *ngIf="isLoading()">
       <mat-progress-spinner diameter="40" mode="indeterminate" />
+    </div>
+
+    <!-- Error state (no fallback possible for details) -->
+    <div class="error-container" *ngIf="loadError() && !product()">
+      <div class="error-card">
+        <mat-icon class="error-icon">cloud_off</mat-icon>
+        <h2>Unable to load product</h2>
+        <p>{{ loadError() }}</p>
+        <div class="error-actions">
+          <button class="btn-primary" (click)="retryLoad()">
+            <mat-icon>refresh</mat-icon> Try Again
+          </button>
+          <a class="btn-outline" routerLink="/products">Browse Products</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fallback banner (shown when product loaded from fallback data) -->
+    <div class="fallback-notice" *ngIf="usingFallback() && product()">
+      <mat-icon>info</mat-icon>
+      <span>Showing cached product info. Live data unavailable.</span>
+      <button (click)="retryLoad()">Retry</button>
     </div>
 
     <div class="product-detail" *ngIf="product() as p">
@@ -631,6 +653,106 @@ import { InventoryApi } from '../../core/api/inventory.api';
       margin: 0;
     }
 
+    /* ERROR STATE */
+    .error-container {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 400px;
+      padding: 40px;
+    }
+
+    .error-card {
+      text-align: center;
+      background: #fff;
+      border-radius: 16px;
+      padding: 48px 40px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+      max-width: 460px;
+    }
+
+    .error-card .error-icon {
+      font-size: 48px;
+      width: 48px;
+      height: 48px;
+      color: #94a3b8;
+      margin-bottom: 16px;
+    }
+
+    .error-card h2 {
+      font-size: 22px;
+      font-weight: 700;
+      color: #1a1a2e;
+      margin: 0 0 8px;
+    }
+
+    .error-card p {
+      font-size: 14px;
+      color: #64748b;
+      margin: 0 0 24px;
+      line-height: 1.6;
+    }
+
+    .error-actions {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .error-actions .btn-outline {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      color: #1a1a2e;
+      text-decoration: none;
+    }
+
+    .error-actions .btn-outline:hover {
+      border-color: #ff6f61;
+      color: #ff6f61;
+    }
+
+    /* FALLBACK NOTICE */
+    .fallback-notice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 1200px;
+      margin: 16px auto 0;
+      padding: 12px 20px;
+      background: #fffbeb;
+      border: 1px solid #f59e0b33;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #92400e;
+    }
+
+    .fallback-notice mat-icon {
+      color: #d97706;
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+    }
+
+    .fallback-notice span {
+      flex: 1;
+    }
+
+    .fallback-notice button {
+      background: #fff;
+      border: 1px solid #f59e0b55;
+      border-radius: 6px;
+      padding: 4px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #92400e;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .fallback-notice button:hover {
+      background: #fef3c7;
+    }
+
     /* RESPONSIVE */
     @media (max-width: 1024px) {
       .product-detail { padding: 24px; }
@@ -658,28 +780,84 @@ import { InventoryApi } from '../../core/api/inventory.api';
   `],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class ProductDetailsPage {
+export class ProductDetailsPage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(ProductApi);
   private readonly cart = inject(CartService);
   private readonly inventoryApi = inject(InventoryApi);
 
-  readonly id = computed(() => this.route.snapshot.paramMap.get('id') ?? '');
+  readonly product = signal<ProductResponse | null | undefined>(undefined);
+  readonly loadError = signal<string | null>(null);
+  readonly usingFallback = signal(false);
+  readonly isLoading = computed(() => this.product() === undefined);
 
-  readonly product = toSignal(
-    this.route.paramMap.pipe(
-      map((p) => Number(p.get('id'))),
-      switchMap((id) => this.api.getById(id))
-    )
-  );
+  readonly inventory = signal<any>(undefined);
 
-  readonly inventory = toSignal(
-    this.route.paramMap.pipe(
-      map((p) => Number(p.get('id'))),
-      switchMap((id) => this.inventoryApi.getInventory(id)),
-      map((res) => res.data)
-    )
-  );
+  private get productId(): number {
+    return Number(this.route.snapshot.paramMap.get('id'));
+  }
+
+  ngOnInit(): void {
+    this.loadProduct();
+    this.loadInventory();
+  }
+
+  loadProduct(): void {
+    const id = this.productId;
+    this.product.set(undefined);
+    this.loadError.set(null);
+    this.usingFallback.set(false);
+
+    this.api.getById(id).subscribe({
+      next: (p) => {
+        this.product.set(p);
+        this.usingFallback.set(false);
+      },
+      error: (err) => {
+        console.warn('Product details API unavailable, using fallback:', err?.message ?? err);
+        const fallback = this.buildFallbackProduct(id);
+        this.product.set(fallback);
+        this.usingFallback.set(true);
+        this.loadError.set(
+          err?.status === 0
+            ? 'Server is unreachable. Showing placeholder info.'
+            : err?.error?.message ?? 'Could not load product details.'
+        );
+      },
+    });
+  }
+
+  retryLoad(): void {
+    this.loadProduct();
+    this.loadInventory();
+  }
+
+  private loadInventory(): void {
+    const id = this.productId;
+    this.inventoryApi.getInventory(id).pipe(
+      map((res) => res.data),
+      catchError(() => of(null))
+    ).subscribe((data) => this.inventory.set(data));
+  }
+
+  private buildFallbackProduct(id: number): ProductResponse {
+    const match = FALLBACK_PRODUCTS.find(p => p.id === id);
+    if (match) return match;
+
+    return {
+      id,
+      name: `Product #${id}`,
+      description: 'Product details are temporarily unavailable. Please try again later to see full information.',
+      price: '0.00',
+      sku: `SKU-${id}`,
+      categoryId: null,
+      categoryName: null,
+      active: true,
+      imageUrl: this.fallbackImage,
+      createdAt: null,
+      updatedAt: null,
+    };
+  }
 
   readonly fallbackImage = 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=800&q=80';
   readonly galleryImages = [

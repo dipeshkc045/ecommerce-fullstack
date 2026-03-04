@@ -36,6 +36,18 @@ export class CartService {
     this.safeWrite(next);
   }
 
+  updateQuantity(productId: string, quantity: number): void {
+    if (quantity < 1) {
+      this.remove(productId);
+      return;
+    }
+    const next = this.itemsSignal().map((i) =>
+      i.productId === productId ? { ...i, quantity } : i
+    );
+    this.itemsSignal.set(next);
+    this.safeWrite(next);
+  }
+
   clear(): void {
     this.itemsSignal.set([]);
     if (!this.isBrowser) return;
