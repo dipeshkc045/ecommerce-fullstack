@@ -5,14 +5,14 @@ import { trigger, transition, style, animate } from '@angular/animations';
 import { AuthService } from './core/auth/auth.service';
 import { CartService } from './core/cart/cart.service';
 import { HeaderComponent } from './layout/header/header.component';
-import { NavbarComponent } from './layout/navbar/navbar.component';
+import { FooterComponent } from './layout/footer/footer.component';
 
 @Component({
   selector: 'app-root',
   imports: [
     RouterOutlet,
     HeaderComponent,
-    NavbarComponent,
+    FooterComponent,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
